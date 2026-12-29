@@ -40,23 +40,24 @@ Group {
  addUserKnob {6 external_grain l "use external grain" t "Use external grain from a second DasGrain, with the output set to 'normalised grain', to replace masked area.\nConnect it to the 'external grain' input of this DasGrain (it's a bit hidden on the left side of the node)." +STARTLINE}
  addUserKnob {26 divider04 l <strong>Scatter}
  addUserKnob {26 divider05 l <strong>Scatter +HIDDEN T "<span style=\"color:red\">Make sure you're sampling an area without any plate detail.</a>"}
- addUserKnob {6 scatter l activate t "Activates the scatter function. It generates a new grain based on the plate grain in the sample box using a Voronoi noise." +STARTLINE}
+ addUserKnob {6 scatter l activate t "Resample normalized grain inside the sample box on the held frame." +STARTLINE}
  addUserKnob {41 useGPUIfAvailable l "Use GPU if available" -STARTLINE T VoronoiScatter.useGPUIfAvailable}
+ addUserKnob {4 scatter_mode l pattern t "Patch blend keeps RGB samples together, rotates seams and blends overlapping cells. Fast Voronoi uses fewer candidates. Classic retains the original pattern." M {"Classic Voronoi" "Fast Voronoi" "Patch blend"}}
  addUserKnob {15 box l "sample box" t "Define an area that is used as a source for the scatter function. The plate grain in this area should be as even as possible, without any visible detail."}
  box {100 100 500 300}
  addUserKnob {3 sample_frame l "sample frame" t "The frame at which the grain is being sampled. Is set automatically once the sample box is changed." +DISABLED}
  sample_frame 1
  addUserKnob {4 stereo l "stereo behaviour" t "randomize offset per view: same voronoy pattern for all views, but different offset\n\nrandomize pattern per view: different voronoy pattern for every view" M {none "randomize offset per view" "randomize pattern per view" ""}}
  addUserKnob {26 spacer06 l "" +STARTLINE T " "}
- addUserKnob {6 overlay l "overlay cell pattern" t "Overlay the cell pattern of the voronoy noise. Useful to check where the seams are and if distortion or blending is necessary." +STARTLINE}
- addUserKnob {7 cell_size l "cell size" t "Cell size of the scatter. Shoudn't be too small, as lower grain frequencies might break.\nCan't be too big either, to prevent it from breaking the border of the samplebox (will error if it does)." R 5 100}
+ addUserKnob {6 overlay l "overlay cell pattern" t "Show the patch boundaries. Turn off before rendering." +STARTLINE}
+ addUserKnob {7 cell_size l "cell size" t "Larger cells preserve low frequencies. Patch blend fits the sample box automatically." R 1 200}
  cell_size 40
  addUserKnob {26 spacer07 l "" +STARTLINE T " "}
  addUserKnob {20 concealer l "edge concealer" n 1}
  concealer 0
- addUserKnob {26 concealer_help l " " T "If you can see the voronoi pattern in the grain QC output,\nincrease the edge blend size."}
- addUserKnob {3 edge_blend_size l "edge blend size" t "Set the output to grain QC. If you see the cell seams, increase the edge blend size to conceal them.\n\nThis is a bit hacky and slow."}
- addUserKnob {26 tip l "" -STARTLINE T "sloooow - keep this below 3 if possible"}
+ addUserKnob {26 concealer_help l " " T "Inspect seams in grain QC. Try 1 or 2 pixels of overlap."}
+ addUserKnob {3 edge_blend_size l "edge blend size" t "Set the output to grain QC. If you see the cell seams, increase the edge blend size to conceal them.\n\nUse 0–15. Patch blend uses up to four taps. Voronoi uses temporal samples."}
+ addUserKnob {26 tip l "" -STARTLINE T "Voronoi cost rises quickly above 1"}
  addUserKnob {26 distortion_help l " " T "\nDistortion might help as well, if somehow the straight\nseams are visible (you might want to toggle the overlay\nwhile adjusting)."}
  addUserKnob {7 amplitude R 0 50}
  addUserKnob {7 frequency R 0 50}
@@ -65,6 +66,7 @@ Group {
  addUserKnob {26 divider06 l "" +STARTLINE}
  addUserKnob {41 replace_mask l "replace mask" t "Use this channel from the mask input to specify where you want to use scattered grain instead of the adapted plate grain." -STARTLINE T Merge9.maskChannelMask}
  addUserKnob {41 invert_mask_1 l invert -STARTLINE T Merge9.invert_mask}
+ addUserKnob {4 mask_mix l "mask blend" t "Equal power preserves the strength of independent zero-mean grain. Use Linear for correlated sources or a shared color offset. Classic uses the original gain approximation." M {Classic Linear "Equal power"}}
  addUserKnob {20 GrainGroupEnd l "" +STARTLINE n -3}
  addUserKnob {20 Help_tab l Help}
  addUserKnob {26 basic_setup l "" +STARTLINE T "<font size=\"5\">Basic setup</font>"}
@@ -836,7 +838,7 @@ set N7c8be000 [stack 0]
   addUserKnob {6 overlay_pattern l "overlay pattern" -STARTLINE}
   overlay_pattern {{parent.overlay}}
   addUserKnob {3 edge_blend_size l "edge blend size"}
-  edge_blend_size {{parent.edge_blend_size}}
+  edge_blend_size {{"clamp(parent.edge_blend_size, 0, 15)"}}
   addUserKnob {7 amplitude R 0 100}
   amplitude {{parent.amplitude}}
   addUserKnob {7 frequency R 0 100}
@@ -915,14 +917,17 @@ set N7c8bc400 [stack 0]
 push $N7c8bc400
   BlinkScript {
    ProgramGroup 1
-   KernelDescription "2 \"VoroNoise\" iterate pixelWise c117be128a07c11b6d82fd34148d66b3bcac41976ec9c2082affe38e890c2c0f 2 \"src\" Read Point \"dst\" Write Point 6 \"Frequency\" Float 1 AABIQg== \"Seed\" Int 1 AAAAAA== \"aspect ratio\" Float 1 AACAPw== \"width\" Int 1 AAAAAA== \"height\" Int 1 AAAAAA== \"Randomness\" Float 1 AAAAPw== 6 \"frequency\" 1 1 \"seed\" 1 1 \"aspect_ratio\" 1 1 \"width\" 1 1 \"height\" 1 1 \"randomness\" 1 1 0"
-   kernelSource "// Voronoi.blink\n// A test implementation of libNoise's Voronoi generator using Blink\n// Ivan Busquets - August 2013\n// Modified for DasGrain by Fabian Holtz - April 2019\n\n#define X_NOISE_GEN  1619\n#define Y_NOISE_GEN  31337\n#define Z_NOISE_GEN  6971\n#define SEED_NOISE_GEN  1013\n#define SQRT_3 1.73205081\n\ninline int IntValueNoise3D (int x, int y, int z, int seed)\n\{\n  // All constants are primes and must remain prime in order for this noise\n  // function to work correctly.\n  int n = (\n      X_NOISE_GEN    * x\n    + Y_NOISE_GEN    * y\n    + Z_NOISE_GEN    * z\n    + SEED_NOISE_GEN * seed)\n    & 0x7fffffff;\n  n = (n >> 13) ^ n;\n  return (n * (n * n * 60493 + 19990303) + 1376312589) & 0x7fffffff;\n\}\n\ninline float ValueNoise3D (int x, int y, int z, int seed)\n\{\n  return 1.0 - ((float)IntValueNoise3D (x, y, z, seed) / 1073741824.0);\n\}\n\nkernel VoroNoise : ImageComputationKernel<ePixelWise>\n\{\n  Image<eRead> src;\n  Image<eWrite, eAccessPoint> dst;\n\nparam:\n  float frequency;\n  int seed;\n  float aspect_ratio;\n  int width;\n  int height;\n  float randomness;\n\n\n  void define() \{\n    defineParam(frequency, \"Frequency\", 50.0f);\n    defineParam(aspect_ratio, \"aspect ratio\", 1.0f);\n    defineParam(seed, \"Seed\", 0);\n    defineParam(randomness, \"Randomness\", 0.5f);\n  \}\n\n\n\n\n  void process(int2 pos) \{\n   float x = pos.x * aspect_ratio * frequency / width;\n   float y = pos.y * frequency / width;\n   int xInt = (x > 0.0) ? x : x - 1;\n   int yInt = (y > 0.0) ? y : y - 1;\n\n\n    float minDist = 2147483647.0;\n    float xCandidate = 0;\n    float yCandidate = 0;\n\n    float dist;\n\nfor (int yCur = yInt - 2; yCur <= yInt + 2; yCur++) \{\n      for (int xCur = xInt - 2; xCur <= xInt + 2; xCur++) \{\n\n        // Calculate the position and distance to the seed point inside of\n        // this unit cube. Limited by the randomness value\n        float xPos = xCur + (ValueNoise3D (xCur, yCur, 0, seed    ) + 1 ) * randomness + (1-randomness) - 1;\n        float yPos = yCur + (ValueNoise3D (xCur, yCur, 0, seed + 1) + 1 ) * randomness + (1-randomness) - 1;\n\n        float xDist = xPos - x;\n        float yDist = yPos - y;\n\n        dist = pow(xDist, 2) + pow(yDist, 2);\n        if (dist < minDist) \{\n          // This seed point is closer to any others found so far, so record\n          // this seed point.\n          minDist = dist;\n          xCandidate = xPos;\n          yCandidate = yPos;\n\t\}\n    \}\n\}\n\n    SampleType(dst) sample(0.0f);\n\n    sample.x = xCandidate / aspect_ratio / frequency;\n    sample.y = yCandidate / height * width / frequency;\n    sample.z = 0;\n\n    dst() = sample;\n\}\n\};"
+   KernelDescription "3 \"VoroNoise\" iterate pixelWise 2d0226362393e3b499682a854b2e65abe2a0439bfe3fb4bd762d4d40288d7d4a 2 \"src\" Read Point \"dst\" Write Point 9 \"Frequency\" Float 1 AABIQg== \"Seed\" Int 1 AAAAAA== \"aspect ratio\" Float 1 AACAPw== \"width\" Int 1 AAAAAA== \"height\" Int 1 AAAAAA== \"Randomness\" Float 1 AAAAPw== \"Fast\" Bool 1 AA== \"region\" Float 4 AAAAAAAAAAAAAAAAAAAAAA== \"viewOffset\" Int 1 AAAAAA== 9 \"frequency\" 1 1 Default \"seed\" 1 1 Default \"aspect_ratio\" 1 1 Default \"width\" 1 1 Default \"height\" 1 1 Default \"randomness\" 1 1 Default \"fast\" 1 1 Default \"region\" 4 1 Default \"viewOffset\" 1 1 Default 0"
+   kernelSource "// Voronoi.blink by Ivan Busquets, August 2013, based on libNoise.\n// Modified for DasGrain by Fabian Holtz, April 2019.\n// BDE fork: preserve the original cell pattern or fuse fast sample offsets.\n\n// Keep the legacy signed calculation isolated. Changing its arithmetic to\n// unsigned can change the cell pattern even with the same seed in Nuke 15.\ninline float legacyJitter(int x, int y, int seed) \{\n    int n = (1619 * x + 31337 * y + 1013 * seed) & 0x7fffffff;\n    n = (n >> 13) ^ n;\n    int value = (n * (n * n * 60493 + 19990303) + 1376312589) & 0x7fffffff;\n    return 1.0f - ((float)value / 1073741824.0f);\n\}\n\n// Explicit wrapping and a bounded \[0,1) value for the new pattern.\ninline float uniformNoise(int x, int y, uint seed) \{\n    uint n = 1619u * (uint)x + 31337u * (uint)y + 1013u * seed;\n    n = (n >> 13) ^ n;\n    n = n * (n * n * 60493u + 19990303u) + 1376312589u;\n    return (float)(n >> 8) * (1.0f / 16777216.0f);\n\}\n\nkernel VoroNoise : ImageComputationKernel<ePixelWise> \{\n    Image<eRead> src;\n    Image<eWrite, eAccessPoint> dst;\n\n    param:\n        float frequency;\n        int seed;\n        float aspect_ratio;\n        int width;\n        int height;\n        float randomness;\n        bool fast;\n        float4 region;\n        int viewOffset;\n\n    void define() \{\n        defineParam(frequency, \"Frequency\", 50.0f);\n        defineParam(aspect_ratio, \"aspect ratio\", 1.0f);\n        defineParam(seed, \"Seed\", 0);\n        defineParam(randomness, \"Randomness\", 0.5f);\n        defineParam(fast, \"Fast\", false);\n    \}\n\n    void process(int2 pos) \{\n        SampleType(dst) sample(0.0f);\n        if (width <= 0 || height <= 0 || !(aspect_ratio > 0) || !(frequency > 0)) \{\n            dst() = sample;\n            return;\n        \}\n\n        float x = pos.x * aspect_ratio * frequency / width;\n        float y = pos.y * frequency / width;\n        float best = 2147483647.0f;\n        float winnerX = 0;\n        float winnerY = 0;\n        if (fast) \{\n            // With jitter bounded by 0.5 the nearest lattice vertex after\n            // jitter is within sqrt(2). Any cell outside this 4x4 window\n            // is at least 1.5 away on one axis.\n            int ix = (int)floor(x);\n            int iy = (int)floor(y);\n            int cellX = 0;\n            int cellY = 0;\n            for (int j = iy - 1; j <= iy + 2; ++j) \{\n                for (int i = ix - 1; i <= ix + 2; ++i) \{\n                    float px = i + uniformNoise(i, j, (uint)seed) - 0.5f;\n                    float py = j + uniformNoise(i, j, (uint)seed + 1u) - 0.5f;\n                    float dx = px - x;\n                    float dy = py - y;\n                    float d = dx * dx + dy * dy;\n                    if (d < best) \{\n                        best = d;\n                        cellX = i;\n                        cellY = j;\n                        winnerX = px;\n                        winnerY = py;\n                    \}\n                \}\n            \}\n            // One rigid translation per cell. The existing impulse distortion\n            // and edge-blend transforms transport this offset field unchanged.\n            uint s = (uint)seed + 2u + 17u * (uint)viewOffset;\n            float u = uniformNoise(cellX, cellY, s);\n            float v = uniformNoise(cellX, cellY, s + 1u);\n            sample.x = (region.x + u * (region.z - region.x)) / width - winnerX / aspect_ratio / frequency;\n            sample.y = (region.y + v * (region.w - region.y)) / height - winnerY / height * width / frequency;\n        \} else \{\n            // Match v1.8 scan order, tie break, seed arithmetic and UV rounding.\n            int ix = (x > 0.0f) ? x : x - 1;\n            int iy = (y > 0.0f) ? y : y - 1;\n            for (int j = iy - 2; j <= iy + 2; ++j) \{\n                for (int i = ix - 2; i <= ix + 2; ++i) \{\n                    float px = i + (legacyJitter(i, j, seed) + 1) * randomness + (1 - randomness) - 1;\n                    float py = j + (legacyJitter(i, j, seed + 1) + 1) * randomness + (1 - randomness) - 1;\n                    float dx = px - x;\n                    float dy = py - y;\n                    float d = dx * dx + dy * dy;\n                    if (d < best) \{\n                        best = d;\n                        winnerX = px;\n                        winnerY = py;\n                    \}\n                \}\n            \}\n            sample.x = winnerX / aspect_ratio / frequency;\n            sample.y = winnerY / height * width / frequency;\n        \}\n        dst() = sample;\n    \}\n\};\n"
    rebuild ""
-   VoroNoise_Frequency {{"width / parent.cell_size"}}
+   VoroNoise_Frequency {{"parent.cell_size >= 1 ? width / parent.cell_size : 0"}}
    VoroNoise_Seed {{"(x + (parent.parent.stereo == 2 ? \[lsearch \[value root.views] \[view]] / 2 : 0)) * 5"}}
    "VoroNoise_aspect ratio" {{pixel_aspect}}
    VoroNoise_width {{width}}
    VoroNoise_height {{height}}
+   VoroNoise_Fast {{"parent.parent.scatter_mode == 1"}}
+   VoroNoise_region {{"parent.box.x + (parent.cell_size / 2 + ceil(parent.edge_blend_size / 2) + parent.amplitude / 2 + .5)"} {"parent.box.y + (parent.cell_size / 2 + ceil(parent.edge_blend_size / 2) + parent.amplitude * pixel_aspect / 2 + .5)"} {"parent.box.r - (parent.cell_size / 2 + floor(parent.edge_blend_size / 2) + parent.amplitude / 2 + .5)"} {"parent.box.t - (parent.cell_size / 2 + floor(parent.edge_blend_size / 2) + parent.amplitude * pixel_aspect / 2 + .5)"}}
+   VoroNoise_viewOffset {{"parent.parent.stereo == 1 ? \[lsearch \[value root.views] \[view]] : 0"}}
    rebuild_finalise ""
    name VoroNoise
    xpos 620
@@ -1000,6 +1005,7 @@ push $N7c8bc800
    Bchannels {rgba.red rgba.green -rgba.blue none}
    output {rgba.red rgba.green -rgba.blue none}
    name Merge2
+   disable {{"parent.parent.scatter_mode == 1"}}
    xpos 400
    ypos 38
   }
@@ -1017,6 +1023,7 @@ push $N7c875000
    channel2 none
    channel3 none
    name Expression3
+   disable {{"parent.parent.scatter_mode == 1"}}
    xpos 620
    ypos 110
    addUserKnob {20 User}
@@ -1047,8 +1054,8 @@ push $N7c875000
    ypos 206
   }
   Expression {
-   expr0 "(r + (maxx - minx) - minx) % (maxx - minx) + minx"
-   expr1 "(g + (maxy - miny) - miny) % (maxy - miny) + miny"
+   expr0 "maxx > minx ? (r + (maxx - minx) - minx) % (maxx - minx) + minx : 0"
+   expr1 "maxy > miny ? (g + (maxy - miny) - miny) % (maxy - miny) + miny : 0"
    channel2 none
    channel3 none
    name Expression7
@@ -1133,6 +1140,7 @@ push $N7c8bd400
    xpos 180
    ypos -154
   }
+set DGheld [stack 0]
   STMap {
    inputs 2
    channels rgb
@@ -1177,7 +1185,7 @@ push $N7b8a0800
   }
   Blur {
    channels alpha
-   size {{parent.parent.edge_blend_size}}
+   size {{parent.edge_blend_size}}
    name Blur2
    xpos -40
    ypos 536
@@ -1215,9 +1223,67 @@ push $N7b8a0400
    ypos 758
    disable {{!parent.overlay_pattern}}
   }
+push $DGheld
+  Expression {
+   channel0 {none none none rgba.alpha}
+   expr0 1
+   channel1 none
+   channel2 none
+   channel3 none
+   name UnitWeight
+   xpos -390
+   ypos 360
+  }
+  Crop {
+   box {{"max(ceil(parent.box.x),NoTimeBlur1.bbox.x)"} {"max(ceil(parent.box.y),NoTimeBlur1.bbox.y)"} {"min(floor(parent.box.r),NoTimeBlur1.bbox.r)"} {"min(floor(parent.box.t),NoTimeBlur1.bbox.t)"}}
+   reformat true
+   name SourceArea
+   xpos -390
+   ypos 480
+  }
+  Reformat {
+   type "to box"
+   box_width 1
+   box_height 1
+   box_fixed true
+   resize distort
+   filter cubic
+   name SourceMean
+   xpos -390
+   ypos 610
+  }
+push $DGheld
+  BlinkScript {
+   inputs 2
+   ProgramGroup 1
+   KernelDescription "3 \"PatchScatter\" iterate pixelWise b0921ed9d65928ef3bef41c2c07ac6ddd59e5ab06d642a92099678d73cdaaca5 3 \"src\" Read Random \"average\" Read Random \"dst\" Write Point 9 \"box\" Float 4 AAAAAAAAAAAAAAAAAAAAAA== \"aspect\" Float 1 AAAAAA== \"cellSize\" Float 1 AAAAAA== \"feather\" Float 1 AAAAAA== \"distortion\" Float 1 AAAAAA== \"waveSize\" Float 1 AAAAAA== \"patternSeed\" Int 1 AAAAAA== \"offsetView\" Int 1 AAAAAA== \"overlay\" Bool 1 AA== 9 \"box\" 4 1 Default \"aspect\" 1 1 Default \"cellSize\" 1 1 Default \"feather\" 1 1 Default \"distortion\" 1 1 Default \"waveSize\" 1 1 Default \"patternSeed\" 1 1 Default \"offsetView\" 1 1 Default \"overlay\" 1 1 Default 16 \"pitch\" Float 1 1 AAAAAA== \"radius\" Float 1 1 AAAAAA== \"warp\" Float 1 1 AAAAAA== \"cs\" Float 1 1 AAAAAA== \"sn\" Float 1 1 AAAAAA== \"phaseX\" Float 1 1 AAAAAA== \"phaseY\" Float 1 1 AAAAAA== \"left\" Int 1 1 AAAAAA== \"bottom\" Int 1 1 AAAAAA== \"right\" Int 1 1 AAAAAA== \"top\" Int 1 1 AAAAAA== \"rangeX\" Int 1 1 AAAAAA== \"rangeY\" Int 1 1 AAAAAA== \"padX\" Int 1 1 AAAAAA== \"padY\" Int 1 1 AAAAAA== \"seed\" Int 1 1 AAAAAA=="
+   kernelSource "// Scatter normalized grain by integer translation. Rotate and bend the\n// patch boundaries only. The camera's RGB samples and pixel grid stay intact.\ninline float randomUnit(int i, int j, uint seed) \{\n    uint n = (uint)i * 0x9e3779b9u ^ (uint)j * 0x85ebca6bu ^ seed;\n    n ^= n >> 16;\n    n *= 0x7feb352du;\n    n ^= n >> 15;\n    n *= 0x846ca68bu;\n    n ^= n >> 16;\n    return (float)(n >> 8) * (1.0f / 16777216.0f);\n\}\n\ninline float transition(float fraction, float margin) \{\n    if (margin <= 0.0f) return fraction >= 0.5f ? 1.0f : 0.0f;\n    float t = clamp((fraction - 0.5f) * (0.5f / margin) + 0.5f, 0.0f, 1.0f);\n    return t * t * (3.0f - 2.0f * t);\n\}\n\nkernel PatchScatter : ImageComputationKernel<ePixelWise> \{\n    Image<eRead, eAccessRandom, eEdgeClamped> src;\n    Image<eRead, eAccessRandom, eEdgeClamped> average;\n    Image<eWrite> dst;\n\n    param:\n        float4 box;\n        float aspect;\n        float cellSize;\n        float feather;\n        float distortion;\n        float waveSize;\n        int patternSeed;\n        int offsetView;\n        bool overlay;\n\n    local:\n        float pitch, radius, warp, cs, sn, phaseX, phaseY;\n        int left, bottom, right, top, rangeX, rangeY, padX, padY;\n        int seed;\n\n    void init() \{\n        left = max(src.bounds.x1, (int)ceil(box.x));\n        bottom = max(src.bounds.y1, (int)ceil(box.y));\n        right = min(src.bounds.x2, (int)floor(box.z));\n        top = min(src.bounds.y2, (int)floor(box.w));\n        float span = min((right - left - 2) * aspect, (float)(top - bottom - 2));\n        // Reserve room for the corners of a rotated patch, including both\n        // overlap and distortion. Fit small sample areas without UV wrapping.\n        pitch = max(1.0f, min(cellSize, 0.42f * span));\n        radius = min(feather, 0.22f * pitch);\n        warp = max(0.0f, min(distortion * 0.5f, 0.07f * span));\n        float reach = 1.415f * (0.5f * pitch + radius) + warp;\n        padX = (int)ceil(reach / max(aspect, 0.001f));\n        padY = (int)ceil(reach);\n        rangeX = max(1, right - left - 2 * padX);\n        rangeY = max(1, top - bottom - 2 * padY);\n        // A rigid rotation and random phase per frame break up fixed seams.\n        uint key = (uint)patternSeed * 0x9e3779b9u;\n        float angle = 1.57079633f * randomUnit(7, 11, key);\n        cs = cos(angle);\n        sn = sin(angle);\n        phaseX = randomUnit(31, 5, key);\n        phaseY = randomUnit(13, 53, key);\n        seed = key + 0x27d4eb2du * (uint)offsetView;\n    \}\n\n    void process(int2 pos) \{\n        float4 result(0.0f);\n        if (right <= left || top <= bottom || !(aspect > 0.0f)) \{\n            dst() = result;\n            return;\n        \}\n        float x = pos.x * aspect;\n        float y = pos.y;\n        if (warp > 0.0f) \{\n            float k = 1.0f / max(1.0f, waveSize);\n            x += warp * sin((y + 0.37f * x) * k + phaseY * 6.28f);\n            y += warp * sin((pos.x * aspect - 0.53f * y) * k + phaseX * 6.28f);\n        \}\n        float u = (cs * x - sn * y) / pitch + phaseX;\n        float v = (sn * x + cs * y) / pitch + phaseY;\n        int i = (int)floor(u);\n        int j = (int)floor(v);\n        float a = transition(u - i, radius / pitch);\n        float b = transition(v - j, radius / pitch);\n        float energy = 0.0f;\n        for (int dy = 0; dy <= 1; ++dy) \{\n            for (int dx = 0; dx <= 1; ++dx) \{\n                float w = (dx == 0 ? 1.0f - a : a) * (dy == 0 ? 1.0f - b : b);\n                if (w > 0.0f) \{\n                    int cx = i + dx;\n                    int cy = j + dy;\n                    float p = (cx - phaseX) * pitch;\n                    float q = (cy - phaseY) * pitch;\n                    int ox = (int)floor((cs * p + sn * q) / aspect + 0.5f);\n                    int oy = (int)floor((cs * q - sn * p) + 0.5f);\n                    int sx = left + padX + (int)(randomUnit(cx, cy, seed) * rangeX);\n                    int sy = bottom + padY + (int)(randomUnit(cx, cy, seed + 1u) * rangeY);\n                    int xx = clamp(pos.x - ox + sx, left, right - 1);\n                    int yy = clamp(pos.y - oy + sy, bottom, top - 1);\n                    result += src(xx, yy) * w;\n                    energy += w * w;\n                \}\n            \}\n        \}\n        // Unit sum of squared weights maintains variance at edges and corners\n        // for independent zero-mean patches. No extra time samples or gain pass.\n        if (energy < 1.0f) \{\n            // Apply gain only to variation about the held-box mean.\n            // Otherwise a constant RGB offset prints the lattice into the plate.\n            float4 dc = average(0, 0);\n            dc /= max(dc.w, 1.0e-8f);\n            result = dc + (result - dc) / sqrt(max(energy, 0.25f));\n        \}\n        if (overlay) \{\n            float seam = min(fabs(u - i - 0.5f), fabs(v - j - 0.5f)) * pitch;\n            if (seam < max(radius, 0.7f)) result.x += 0.08f;\n        \}\n        result.w = src(pos.x, pos.y).w;\n        dst() = result;\n    \}\n\};\n"
+   rebuild ""
+   PatchScatter_box {{SourceArea.box.x} {SourceArea.box.y} {SourceArea.box.r} {SourceArea.box.t}}
+   PatchScatter_aspect {{pixel_aspect}}
+   PatchScatter_cellSize {{parent.cell_size}}
+   PatchScatter_feather {{parent.edge_blend_size}}
+   PatchScatter_distortion {{parent.amplitude}}
+   PatchScatter_waveSize {{parent.frequency}}
+   PatchScatter_patternSeed {{"(floor(frame) + (parent.parent.stereo == 2 ? \[lsearch \[value root.views] \[view]] / 2 : 0)) * 5"}}
+   PatchScatter_offsetView {{VoroNoise.VoroNoise_viewOffset}}
+   PatchScatter_overlay {{parent.overlay_pattern}}
+   rebuild_finalise ""
+   useGPUIfAvailable {{VoroNoise.useGPUIfAvailable}}
+   name PatchScatter
+   xpos -236
+   ypos 720
+  }
+  Switch {
+   inputs 2
+   which {{"parent.parent.scatter_mode == 2 ? 0 : 1"}}
+   name Pattern
+   xpos 180
+   ypos 806
+  }
   Assert {
-   expression {{"Expression3.maxx > Expression3.minx && Expression3.maxy > Expression3.miny"}}
-   message "increase sample box size or decrease cell size"
+   expression {{"parent.cell_size >= 1 && parent.parent.edge_blend_size >= 0 && parent.parent.edge_blend_size <= 15 && (parent.parent.scatter_mode == 2 ? SourceArea.box.r - SourceArea.box.x >= 8 && SourceArea.box.t - SourceArea.box.y >= 8 : Expression3.maxx > Expression3.minx && Expression3.maxy > Expression3.miny)"}}
+   message "Use cells of at least 1 px, edge blend 0–15 and a box inside the image. Patch blend needs 8 by 8 px. Voronoi needs room for cells and margins."
    name error
    xpos 180
    ypos 854
@@ -1228,6 +1294,7 @@ push $N7b8a0400
    ypos 950
   }
  end_group
+set DGscatter [stack 0]
  Multiply {
   inputs 1+1
   channels rgb
@@ -1268,6 +1335,38 @@ push $N7c8be000
   xpos 290
   ypos 2387
   disable {{"!(parent.scatter || parent.external_grain)"}}
+ }
+push $N7487c400
+push $DGscatter
+ Copy {
+  inputs 2
+  from0 {{{parent.Merge9.maskChannelMask}}}
+  to0 rgba.alpha
+  name ReplacementWeight
+  xpos -170
+  ypos 2270
+ }
+push $N7c8be000
+ MergeExpression {
+  inputs 2
+  temp_name0 mixWeight
+  temp_expr0 "clamp(Merge9.invert_mask ? 1 - Aa : Aa, 0, 1)"
+  temp_name1 gain
+  temp_expr1 "parent.mask_mix == 1 ? 1 : 1 / sqrt(mixWeight * mixWeight + (1 - mixWeight) * (1 - mixWeight))"
+  expr0 "((1 - mixWeight) * Br + mixWeight * Ar) * gain"
+  expr1 "((1 - mixWeight) * Bg + mixWeight * Ag) * gain"
+  expr2 "((1 - mixWeight) * Bb + mixWeight * Ab) * gain"
+  channel3 none
+  name BlendNormalized
+  xpos -170
+  ypos 2387
+ }
+ Switch {
+  inputs 2
+  which {{"parent.mask_mix != 0 && (parent.scatter || parent.external_grain) && Merge9.maskChannelMask && \[exists parent.input3.name] ? 0 : 1"}}
+  name MaskMode
+  xpos 290
+  ypos 2440
  }
  Dot {
   name Dot11
