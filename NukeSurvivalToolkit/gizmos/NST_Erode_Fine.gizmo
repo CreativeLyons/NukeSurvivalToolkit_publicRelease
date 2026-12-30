@@ -1,6 +1,6 @@
 Group {
  name Erode_Fine
- inputs 2
+ inputs 1
  help "Erode an image with fine controls, as opposed to Nuke's default erode node."
  tile_color 0xef7033ff
  label "\[value size]"
@@ -12,6 +12,8 @@ Group {
  round_filter false
  addUserKnob {7 size l Size t "Amount of erode/dilate. Positive values will grow the image, negative values will shrink it." R -10 10}
  size 0
+ addUserKnob {6 disk l "Blink disk" t "With Round Filter, use concentric pixel disks up to 10 px for RGBA. The footprint differs from the original rotated squares. Larger radii revert to the original." +STARTLINE}
+ addUserKnob {41 useGPUIfAvailable l "Use GPU if available" T FineDisk.useGPUIfAvailable}
  addUserKnob {26 "" +STARTLINE}
  addUserKnob {41 maskChannelInput l mask T NodeWrapper1.maskChannelInput}
  addUserKnob {41 inject -STARTLINE T NodeWrapper1.inject}
@@ -173,11 +175,12 @@ push $N71345b0
   ypos 535
  }
  AdjBBox {
-  numpixels 1
+  numpixels {{parent.size!=0}}
   name AdjBBox2
   xpos -11
   ypos 609
  }
+set integer [stack 0]
  Dot {
   name Dot6
   tile_color 0xcccccc00
@@ -192,7 +195,7 @@ set N7159670 [stack 0]
   ypos 678
  }
  Transform {
-  translate {{exp.expo(abs(parent.size-int(parent.size))*10)*-1} 0}
+  translate {{exp.weight*-1} 0}
   center {320 240}
   black_outside false
   shutteroffset centred
@@ -209,7 +212,7 @@ push $N7159670
   ypos 678
  }
  Transform {
-  translate {{exp.expo(abs(parent.size-int(parent.size))*10) i} 0}
+  translate {{exp.weight i} 0}
   center {320 240}
   black_outside false
   shutteroffset centred
@@ -251,7 +254,7 @@ set N71a23e0 [stack 0]
   ypos 910
  }
  Transform {
-  translate {0 {exp.expo(abs(parent.size-int(parent.size))*10)*-1}}
+  translate {0 {exp.weight*-1}}
   center {320 240}
   black_outside false
   shutteroffset centred
@@ -268,7 +271,7 @@ push $N71a23e0
   ypos 910
  }
  Transform {
-  translate {0 {exp.expo(abs(parent.size-int(parent.size))*10)}}
+  translate {0 {exp.weight}}
   center {320 240}
   black_outside false
   shutteroffset centred
@@ -295,6 +298,46 @@ push $N71a23e0
   name Merge4
   xpos -11
   ypos 1061
+ }
+push $integer
+ AddChannels {
+  channels rgba
+  name MatchMergeChannels
+  xpos -150
+  ypos 1115
+ }
+ Switch {
+  inputs 2
+  which {{parent.size!=int(parent.size)}}
+  name SkipIntegerResampling
+  xpos -11
+  ypos 1115
+ }
+push $N70a7ca0
+ AdjBBox {
+  numpixels {{ceil(abs(parent.size))}}
+  name DiskSupport
+  xpos 475
+  ypos 635
+ }
+ BlinkScript {
+  ProgramGroup 1
+  KernelDescription "3 \"FineDisk\" iterate componentWise 32259ad6cb0a53b1b127db59bbed137475c3ccbac19ca50eb356b10f7ed16e8b 2 \"src\" Read Ranged2D \"dst\" Write Point 1 \"radius\" Float 1 AAAAAA== 1 \"radius\" 1 1 ProxyScale 6 \"srcrangeMin\" Int 2 1 AAAAAAAAAAA= \"srcrangeMax\" Int 2 1 AAAAAAAAAAA= \"direction\" Float 1 1 AAAAAA== \"fraction\" Float 1 1 AAAAAA== \"inner\" Int 1 1 AAAAAA== \"outer\" Int 1 1 AAAAAA=="
+  kernelSource "// An optional disk in pixel coordinates. Accumulate the core and its outer ring together.\n// For fractional sizes blend the extrema on two adjacent integer disks.\nkernel FineDisk : ImageComputationKernel<eComponentWise> \{\n    Image<eRead, eAccessRanged2D, eEdgeClamped> src;\n    Image<eWrite> dst;\n\n    param:\n        float radius;\n    local:\n        float direction, fraction;\n        int inner, outer;\n\n    void define() \{\n        defineParam(radius, \"radius\", 0.0f, eParamProxyScale);\n    \}\n\n    void init() \{\n        direction = radius < 0.0f ? -1.0f : 1.0f;\n        float size = min(fabs(radius), 10.0f);\n        inner = (int)floor(size);\n        outer = (int)ceil(size);\n        fraction = size - inner;\n        src.setRange(-outer, -outer, outer, outer);\n    \}\n\n    void process() \{\n        float core = direction * src(0, 0);\n        float ring = core;\n        for (int j = -outer; j <= outer; ++j) \{\n            int k = inner*inner - j*j;\n            int edge = k < 0 ? -1 : (int)sqrt((float)k);\n            for (int i = -edge; i <= edge; ++i)\n                core = max(core, direction * src(i, j));\n            if (outer != inner) \{\n                int limit = (int)sqrt((float)(outer*outer - j*j));\n                for (int x = edge+1; x <= limit; ++x) \{\n                    ring = max(ring, direction * src(x, j));\n                    ring = max(ring, direction * src(-x, j));\n                \}\n            \}\n        \}\n        dst() = direction * ((1.0f - fraction) * core + fraction * max(core, ring));\n    \}\n\};\n"
+  rebuild ""
+  FineDisk_radius {{parent.size}}
+  rebuild_finalise ""
+  useGPUIfAvailable false
+  name FineDisk
+  xpos 475
+  ypos 1015
+ }
+ Switch {
+  inputs 2
+  which {{"!(parent.round_filter && parent.disk && abs(parent.size)<=10 && parent.size!=0 && \[lsearch -exact {rgba rgb alpha red green blue} \[value parent.channels]]>=0)"}}
+  name RoundShape
+  xpos -11
+  ypos 1180
  }
 push $N70a7ca0
  Dot {
@@ -328,8 +371,10 @@ push $N70a7ca0
   xpos 396
   ypos 766
   addUserKnob {20 User}
-  addUserKnob {7 expo l expo}
-  expo {{parent.size>0?positive_curve:negative_curve i}}
+  addUserKnob {7 fraction}
+  fraction {{abs(parent.size-int(parent.size))*10}}
+  addUserKnob {7 weight}
+  weight {{parent.size>0?positive_curve(fraction):negative_curve(fraction)}}
   addUserKnob {7 positive_curve}
   positive_curve {{curve 0 0.1037476063 0.1683235168 0.2209408283 0.2831250429 0.3357424736 0.3954704404 0.4731256962 0.5778000951 0.762029767 1}}
   addUserKnob {7 negative_curve}
